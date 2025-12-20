@@ -1,6 +1,6 @@
 /**
  * 🤖 WhatsApp Business Bot - SANTO BARBERO 💈
- * Usando @whiskeysockets/baileys (más estable y ligero)
+ * Con: Recordatorios, Base de datos de clientes, Foto del local, Promociones
  */
 
 const { default: makeWASocket, DisconnectReason, useMultiFileAuthState } = require('@whiskeysockets/baileys');
@@ -9,6 +9,7 @@ const QRCode = require('qrcode');
 const express = require('express');
 const pino = require('pino');
 const fs = require('fs');
+const path = require('path');
 
 // ═══════════════════════════════════════════════════════════════
 // ⚙️ CONFIGURACIÓN
@@ -18,6 +19,9 @@ const config = {
     businessName: "Santo Barbero 💈",
     phone: "+52 999 223 5292",
     geminiApiKey: "AIzaSyCCnVi0ZW4oe_9_RVDUtXwe39Tcsrm1Txk",
+
+    // Imagen del local (URL pública)
+    localImage: "https://i.imgur.com/placeholder.jpg", // Cambiar por tu imagen
 
     catalog: [
         { name: "✂️ Corte Clásico", description: "Corte tradicional con tijera y máquina", price: "$150 MXN" },
@@ -31,19 +35,70 @@ const config = {
 
     schedule: `📅 Lunes a Viernes: 10:00 AM - 8:00 PM
 📅 Sábados: 9:00 AM - 6:00 PM
-📅 Domingos: Cerrado`
+📅 Domingos: Cerrado`,
+
+    // Configuración de recordatorios
+    reminderDays: 3, // Cada cuántos días enviar recordatorio
+    reminderHour: 11, // Hora del día para enviar (11 AM)
 };
 
 // ═══════════════════════════════════════════════════════════════
-// 🌐 SERVIDOR WEB PARA QR
+// 💾 BASE DE DATOS DE CLIENTES (JSON simple)
+// ═══════════════════════════════════════════════════════════════
+
+const DB_FILE = './clientes.json';
+
+function loadClients() {
+    try {
+        if (fs.existsSync(DB_FILE)) {
+            return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+        }
+    } catch (e) {
+        console.log('📁 Creando nueva base de datos de clientes');
+    }
+    return {};
+}
+
+function saveClients(clients) {
+    fs.writeFileSync(DB_FILE, JSON.stringify(clients, null, 2));
+}
+
+function registerClient(jid, name) {
+    const clients = loadClients();
+    const isNew = !clients[jid];
+
+    clients[jid] = {
+        name: name || 'Cliente',
+        firstContact: clients[jid]?.firstContact || new Date().toISOString(),
+        lastContact: new Date().toISOString(),
+        messageCount: (clients[jid]?.messageCount || 0) + 1,
+        reminderEnabled: true
+    };
+
+    saveClients(clients);
+    return isNew;
+}
+
+function getClientStats() {
+    const clients = loadClients();
+    return {
+        total: Object.keys(clients).length,
+        clients: clients
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 🌐 SERVIDOR WEB PARA QR Y ADMIN
 // ═══════════════════════════════════════════════════════════════
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 let currentQR = null;
 let isConnected = false;
+let sock = null;
 
 app.get('/', (req, res) => {
+    const stats = getClientStats();
     res.send(`
     <!DOCTYPE html>
     <html lang="es">
@@ -91,12 +146,9 @@ app.get('/', (req, res) => {
             .status { padding: 15px 30px; border-radius: 50px; font-weight: bold; margin-top: 20px; }
             .status.waiting { background: #ffc107; color: #000; }
             .status.connected { background: #28a745; color: #fff; }
-            .instructions { margin-top: 30px; text-align: left; background: rgba(255,255,255,0.05); padding: 20px; border-radius: 10px; }
-            .instructions h3 { margin-bottom: 15px; color: #e94560; }
-            .instructions ol { padding-left: 20px; }
-            .instructions li { margin: 10px 0; color: #ddd; }
+            .stats { margin-top: 20px; background: rgba(255,255,255,0.1); padding: 15px; border-radius: 10px; }
+            .stats h3 { color: #e94560; margin-bottom: 10px; }
             .refresh-btn { margin-top: 20px; padding: 10px 30px; background: #e94560; border: none; border-radius: 25px; color: white; font-size: 1rem; cursor: pointer; }
-            .refresh-btn:hover { background: #ff6b6b; }
         </style>
     </head>
     <body>
@@ -118,28 +170,38 @@ app.get('/', (req, res) => {
                 ${isConnected ? '✅ Bot Conectado y Funcionando' : '📱 Esperando escaneo del QR'}
             </div>
             
-            ${!isConnected ? `
-            <div class="instructions">
-                <h3>📋 Instrucciones:</h3>
-                <ol>
-                    <li>Abre <strong>WhatsApp</strong> en tu teléfono</li>
-                    <li>Ve a <strong>Configuración → Dispositivos vinculados</strong></li>
-                    <li>Toca <strong>"Vincular un dispositivo"</strong></li>
-                    <li>Escanea el código QR de arriba</li>
-                </ol>
+            ${isConnected ? `
+            <div class="stats">
+                <h3>📊 Estadísticas</h3>
+                <p>👥 Total clientes: <strong>${stats.total}</strong></p>
+                <p>🕐 Recordatorios: Cada ${config.reminderDays} días</p>
             </div>
             ` : ''}
             
             <button class="refresh-btn" onclick="location.reload()">🔄 Actualizar</button>
         </div>
-        <script>${!isConnected ? 'setTimeout(() => location.reload(), 3000);' : ''}</script>
+        <script>${!isConnected ? 'setTimeout(() => location.reload(), 5000);' : 'setTimeout(() => location.reload(), 30000);'}</script>
     </body>
     </html>
     `);
 });
 
+// API para ver clientes
+app.get('/api/clientes', (req, res) => {
+    res.json(getClientStats());
+});
+
+// API para enviar recordatorio manual
+app.get('/api/recordatorio', async (req, res) => {
+    if (!sock || !isConnected) {
+        return res.json({ error: 'Bot no conectado' });
+    }
+    const count = await sendReminders();
+    res.json({ success: true, sent: count });
+});
+
 app.listen(PORT, () => {
-    console.log(`\n🌐 Abre http://localhost:${PORT} para ver el QR\n`);
+    console.log(`\n🌐 Panel admin: http://localhost:${PORT}`);
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -150,7 +212,7 @@ const genAI = new GoogleGenerativeAI(config.geminiApiKey);
 const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
 const businessContext = `
-Eres el asistente virtual de "${config.businessName}", una barbería con estilo.
+Eres el asistente virtual de "${config.businessName}", una barbería con estilo único.
 
 SERVICIOS Y PRECIOS:
 ${config.catalog.map(s => `- ${s.name}: ${s.description} - ${s.price}`).join('\n')}
@@ -163,9 +225,9 @@ TELÉFONO: ${config.phone}
 REGLAS:
 1. Responde en español, amable y profesional
 2. Respuestas cortas (2-3 oraciones máximo)
-3. Usa emojis moderadamente 💈
-4. Si no sabes algo, sugiere llamar o visitar
-5. Promociona agendar citas
+3. Usa emojis como 💈 ✂️ 
+4. Promociona agendar citas
+5. Sé entusiasta sobre los servicios
 `;
 
 async function getAIResponse(message, name) {
@@ -183,17 +245,32 @@ async function getAIResponse(message, name) {
 // 📝 MENSAJES
 // ═══════════════════════════════════════════════════════════════
 
-function getMenu(name) {
+function getWelcomeMessage(name) {
     return `¡Hola ${name}! 👋
 
-Bienvenido a *${config.businessName}* ✂️
+🎉 *¡Bienvenido a ${config.businessName}!* ✂️
+
+Es un placer tenerte aquí. Somos una barbería con estilo único donde cada corte es una obra de arte.
 
 *1️⃣* Ver servicios y precios
 *2️⃣* Horarios de atención  
 *3️⃣* Agendar cita
 *0️⃣* Repetir menú
 
-Escribe el número o pregúntame lo que necesites 💈`;
+💈 ¡Esperamos verte pronto!`;
+}
+
+function getMenu(name) {
+    return `¡Hola ${name}! 👋
+
+*${config.businessName}* ✂️
+
+*1️⃣* Ver servicios y precios
+*2️⃣* Horarios de atención  
+*3️⃣* Agendar cita
+*0️⃣* Repetir menú
+
+¿En qué te ayudo? 💈`;
 }
 
 function getServices() {
@@ -201,16 +278,81 @@ function getServices() {
     config.catalog.forEach((s, i) => {
         text += `*${i + 1}. ${s.name}*\n   ${s.description}\n   💰 ${s.price}\n\n`;
     });
-    text += `━━━━━━━━━━━━━━━━━\nEscribe *3* para agendar cita`;
+    text += `━━━━━━━━━━━━━━━━━\n¿Te interesa alguno? Escribe *3* para agendar 📅`;
     return text;
 }
 
 function getSchedule() {
-    return `🕐 *HORARIOS*\n\n${config.schedule}\n\n📍 Te esperamos en Santo Barbero!\n\nEscribe *3* para agendar cita`;
+    return `🕐 *HORARIOS*\n\n${config.schedule}\n\n📍 ¡Te esperamos en Santo Barbero!\n\nEscribe *3* para agendar tu cita 📅`;
 }
 
 function getAppointment(name) {
-    return `📅 *AGENDAR CITA*\n\nHola ${name}, para tu cita envíanos:\n\n📝 Tu nombre\n📆 Día y hora preferida\n✂️ Servicio que deseas\n\n📞 O llama/escribe al: ${config.phone}\n\n¡Te esperamos! 💈`;
+    return `📅 *AGENDAR CITA*\n\nHola ${name}, para tu cita envíanos:\n\n📝 Tu nombre\n📆 Día y hora preferida\n✂️ Servicio que deseas\n\n📞 O llama al: ${config.phone}\n\n¡Te esperamos! 💈`;
+}
+
+function getReminderMessage(name) {
+    const messages = [
+        `¡Hola ${name}! 👋💈\n\n¿Ya te toca un corte? En *Santo Barbero* te esperamos con los mejores estilos.\n\n✂️ Escribe *menu* para ver nuestros servicios\n📅 Escribe *3* para agendar cita\n\n¡Te esperamos! 🔥`,
+
+        `¡Hey ${name}! 💈\n\n¿Cómo va ese estilo? En *Santo Barbero* mantenemos tu look siempre on point.\n\n🗓️ ¿Agendamos tu próxima cita?\nEscribe *3* para reservar\n\n¡Nos vemos pronto! ✂️`,
+
+        `¡Qué onda ${name}! 👊💈\n\nHace tiempo que no te vemos por *Santo Barbero*. ¿Todo bien?\n\n✨ Tenemos promociones especiales\n📅 Escribe *3* para agendar\n\n¡Te esperamos, crack! 🔥`
+    ];
+    return messages[Math.floor(Math.random() * messages.length)];
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 📅 SISTEMA DE RECORDATORIOS
+// ═══════════════════════════════════════════════════════════════
+
+async function sendReminders() {
+    if (!sock || !isConnected) return 0;
+
+    const clients = loadClients();
+    const now = new Date();
+    let sentCount = 0;
+
+    for (const [jid, client] of Object.entries(clients)) {
+        if (!client.reminderEnabled) continue;
+
+        const lastContact = new Date(client.lastContact);
+        const daysSince = Math.floor((now - lastContact) / (1000 * 60 * 60 * 24));
+
+        if (daysSince >= config.reminderDays) {
+            try {
+                const message = getReminderMessage(client.name);
+                await sock.sendMessage(jid, { text: message });
+                console.log(`📤 Recordatorio enviado a ${client.name}`);
+
+                // Actualizar última fecha de contacto para no spamear
+                clients[jid].lastContact = now.toISOString();
+                sentCount++;
+
+                // Esperar 2 segundos entre mensajes para no ser bloqueado
+                await new Promise(resolve => setTimeout(resolve, 2000));
+            } catch (error) {
+                console.error(`❌ Error enviando a ${jid}:`, error.message);
+            }
+        }
+    }
+
+    saveClients(clients);
+    return sentCount;
+}
+
+// Programar recordatorios automáticos
+function scheduleReminders() {
+    // Verificar cada hora si es hora de enviar recordatorios
+    setInterval(async () => {
+        const now = new Date();
+        if (now.getHours() === config.reminderHour) {
+            console.log('🔔 Ejecutando recordatorios programados...');
+            const count = await sendReminders();
+            console.log(`📤 ${count} recordatorios enviados`);
+        }
+    }, 60 * 60 * 1000); // Cada hora
+
+    console.log(`⏰ Recordatorios programados para las ${config.reminderHour}:00 hrs`);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -220,21 +362,19 @@ function getAppointment(name) {
 async function startBot() {
     const { state, saveCreds } = await useMultiFileAuthState('./session');
 
-    const sock = makeWASocket({
+    sock = makeWASocket({
         auth: state,
-        printQRInTerminal: true,
+        printQRInTerminal: false,
         logger: pino({ level: 'silent' })
     });
 
-    // Guardar credenciales
     sock.ev.on('creds.update', saveCreds);
 
-    // Manejar conexión
     sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
-            console.log('\n📱 Escanea el QR con WhatsApp o visita http://localhost:3000\n');
+            console.log('\n📱 Escanea el QR en:', `http://localhost:${PORT}`);
             currentQR = await QRCode.toDataURL(qr);
             isConnected = false;
         }
@@ -243,7 +383,7 @@ async function startBot() {
             const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
             console.log('❌ Conexión cerrada. Reconectando:', shouldReconnect);
             if (shouldReconnect) {
-                startBot();
+                setTimeout(() => startBot(), 5000);
             }
         } else if (connection === 'open') {
             isConnected = true;
@@ -251,10 +391,12 @@ async function startBot() {
             console.log('\n╔════════════════════════════════════════╗');
             console.log('║  ✅ SANTO BARBERO BOT CONECTADO 💈     ║');
             console.log('╚════════════════════════════════════════╝\n');
+
+            // Iniciar sistema de recordatorios
+            scheduleReminders();
         }
     });
 
-    // Manejar mensajes
     sock.ev.on('messages.upsert', async ({ messages }) => {
         const msg = messages[0];
 
@@ -266,8 +408,22 @@ async function startBot() {
 
         console.log(`📨 [${new Date().toLocaleTimeString()}] ${name}: ${text}`);
 
+        // Registrar cliente y verificar si es nuevo
+        const isNewClient = registerClient(from, name);
+
         const lowerText = text.toLowerCase().trim();
         let response = '';
+
+        // Si es cliente nuevo, enviar bienvenida especial
+        if (isNewClient) {
+            response = getWelcomeMessage(name);
+            await sock.sendMessage(from, { text: response });
+            console.log(`🆕 Nuevo cliente registrado: ${name}`);
+
+            // Nota: Aquí podrías enviar la imagen del local
+            // await sock.sendMessage(from, { image: { url: config.localImage }, caption: '📍 Así es nuestro local' });
+            return;
+        }
 
         // Comandos del menú
         if (['hola', 'menu', 'menú', 'inicio', 'hi', 'hello', 'buenas'].some(cmd => lowerText.includes(cmd))) {
@@ -289,15 +445,29 @@ async function startBot() {
             response = `¡De nada, ${name}! 😊💈 ¡Te esperamos en Santo Barbero!`;
         }
         else if (lowerText.includes('adios') || lowerText.includes('bye') || lowerText.includes('chao')) {
-            response = `¡Hasta pronto, ${name}! 👋💈 ¡Fue un placer atenderte!`;
+            response = `¡Hasta pronto, ${name}! 👋💈 ¡Fue un placer!`;
+        }
+        else if (lowerText === 'no recordar' || lowerText === 'no recordatorios') {
+            const clients = loadClients();
+            if (clients[from]) {
+                clients[from].reminderEnabled = false;
+                saveClients(clients);
+                response = `✅ Listo ${name}, no te enviaremos más recordatorios. Si cambias de opinión, escribe "recordar".`;
+            }
+        }
+        else if (lowerText === 'recordar' || lowerText === 'recordatorios') {
+            const clients = loadClients();
+            if (clients[from]) {
+                clients[from].reminderEnabled = true;
+                saveClients(clients);
+                response = `✅ Perfecto ${name}, te enviaremos recordatorios cada ${config.reminderDays} días 💈`;
+            }
         }
         else {
-            // Usar IA para respuestas no reconocidas
             const aiResponse = await getAIResponse(text, name);
-            response = aiResponse || `Hola ${name} 👋\n\nEscribe *menu* para ver las opciones disponibles 💈`;
+            response = aiResponse || `Hola ${name} 👋\n\nEscribe *menu* para ver las opciones 💈`;
         }
 
-        // Enviar respuesta
         await sock.sendMessage(from, { text: response });
         console.log(`📤 Respuesta enviada a ${name}`);
     });
@@ -309,7 +479,7 @@ async function startBot() {
 
 console.log('╔════════════════════════════════════════╗');
 console.log('║  💈 SANTO BARBERO - WHATSAPP BOT       ║');
-console.log('║  Iniciando...                          ║');
+console.log('║  Con recordatorios y base de datos    ║');
 console.log('╚════════════════════════════════════════╝');
 
 startBot();
