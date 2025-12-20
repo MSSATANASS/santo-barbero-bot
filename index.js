@@ -1,6 +1,6 @@
 /**
- * 🤖 WhatsApp Business Bot - SANTO BARBERO 💈
- * Con: Recordatorios, Base de datos de clientes, Foto del local, Promociones
+ * 🤖 WhatsApp Business Bot INTELIGENTE - SANTO BARBERO 💈
+ * Con: IA avanzada, memoria de conversación, detección de intención
  */
 
 const { default: makeWASocket, DisconnectReason, useMultiFileAuthState } = require('@whiskeysockets/baileys');
@@ -9,86 +9,140 @@ const QRCode = require('qrcode');
 const express = require('express');
 const pino = require('pino');
 const fs = require('fs');
-const path = require('path');
 
 // ═══════════════════════════════════════════════════════════════
 // ⚙️ CONFIGURACIÓN
 // ═══════════════════════════════════════════════════════════════
 
 const config = {
-    businessName: "Santo Barbero 💈",
+    businessName: "Santo Barbero",
+    slogan: "Donde el estilo se encuentra con la tradición",
     phone: "+52 999 223 5292",
+    address: "Mérida, Yucatán", // Actualiza con tu dirección exacta
     geminiApiKey: "AIzaSyCCnVi0ZW4oe_9_RVDUtXwe39Tcsrm1Txk",
 
-    // Imagen del local (URL pública)
-    localImage: "https://i.imgur.com/placeholder.jpg", // Cambiar por tu imagen
-
     catalog: [
-        { name: "✂️ Corte Clásico", description: "Corte tradicional con tijera y máquina", price: "$150 MXN" },
-        { name: "✂️ Corte con Diseño", description: "Corte personalizado con diseños", price: "$180 MXN" },
-        { name: "🧔 Arreglo de Barba", description: "Perfilado y arreglo con navaja", price: "$100 MXN" },
-        { name: "💈 Corte + Barba", description: "Combo completo", price: "$220 MXN" },
-        { name: "🧴 Tratamiento Capilar", description: "Hidratación y masaje", price: "$200 MXN" },
-        { name: "👦 Corte Infantil", description: "Menores de 12 años", price: "$120 MXN" },
-        { name: "⭐ Experiencia VIP", description: "Todo incluido + Bebida", price: "$350 MXN" }
+        { id: 1, name: "Corte Clásico", description: "Corte tradicional con tijera y máquina, incluye lavado", price: 150, duration: "30 min", popular: true },
+        { id: 2, name: "Corte con Diseño", description: "Corte personalizado con diseños y líneas artísticas", price: 180, duration: "45 min", popular: false },
+        { id: 3, name: "Arreglo de Barba", description: "Perfilado profesional y arreglo con navaja caliente", price: 100, duration: "20 min", popular: true },
+        { id: 4, name: "Corte + Barba", description: "Combo completo: corte de cabello + arreglo de barba", price: 220, duration: "50 min", popular: true },
+        { id: 5, name: "Tratamiento Capilar", description: "Hidratación profunda, masaje relajante y productos premium", price: 200, duration: "40 min", popular: false },
+        { id: 6, name: "Corte Infantil", description: "Para niños menores de 12 años, con mucha paciencia", price: 120, duration: "25 min", popular: false },
+        { id: 7, name: "Experiencia VIP", description: "Corte + Barba + Tratamiento + Bebida + Toalla caliente", price: 350, duration: "1 hora", popular: true }
     ],
 
-    schedule: `📅 Lunes a Viernes: 10:00 AM - 8:00 PM
-📅 Sábados: 9:00 AM - 6:00 PM
-📅 Domingos: Cerrado`,
+    schedule: {
+        lunes: { open: "10:00", close: "20:00" },
+        martes: { open: "10:00", close: "20:00" },
+        miercoles: { open: "10:00", close: "20:00" },
+        jueves: { open: "10:00", close: "20:00" },
+        viernes: { open: "10:00", close: "20:00" },
+        sabado: { open: "09:00", close: "18:00" },
+        domingo: null // Cerrado
+    },
 
-    // Configuración de recordatorios
-    reminderDays: 3, // Cada cuántos días enviar recordatorio
-    reminderHour: 11, // Hora del día para enviar (11 AM)
+    promos: [
+        { name: "Martes de Barba", description: "Arreglo de barba a mitad de precio", day: "martes", discount: "50%" },
+        { name: "Combo Amigos", description: "Trae a un amigo y ambos reciben 20% de descuento", discount: "20%" },
+        { name: "Primera Visita", description: "10% de descuento en tu primer corte", discount: "10%", forNewClients: true }
+    ],
+
+    reminderDays: 3,
+    reminderHour: 11,
 };
 
 // ═══════════════════════════════════════════════════════════════
-// 💾 BASE DE DATOS DE CLIENTES (JSON simple)
+// 💾 BASE DE DATOS MEJORADA
 // ═══════════════════════════════════════════════════════════════
 
 const DB_FILE = './clientes.json';
+const CONVERSATIONS_FILE = './conversaciones.json';
 
-function loadClients() {
+function loadData(file) {
     try {
-        if (fs.existsSync(DB_FILE)) {
-            return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+        if (fs.existsSync(file)) {
+            return JSON.parse(fs.readFileSync(file, 'utf8'));
         }
     } catch (e) {
-        console.log('📁 Creando nueva base de datos de clientes');
+        console.log(`📁 Creando: ${file}`);
     }
     return {};
 }
 
-function saveClients(clients) {
-    fs.writeFileSync(DB_FILE, JSON.stringify(clients, null, 2));
+function saveData(file, data) {
+    fs.writeFileSync(file, JSON.stringify(data, null, 2));
 }
 
-function registerClient(jid, name) {
+// Historial de conversaciones para contexto
+function getConversationHistory(jid) {
+    const convos = loadData(CONVERSATIONS_FILE);
+    return convos[jid]?.messages || [];
+}
+
+function addToConversation(jid, role, content) {
+    const convos = loadData(CONVERSATIONS_FILE);
+    if (!convos[jid]) {
+        convos[jid] = { messages: [], lastUpdate: new Date().toISOString() };
+    }
+
+    convos[jid].messages.push({ role, content, timestamp: new Date().toISOString() });
+
+    // Mantener solo últimos 10 mensajes para no saturar
+    if (convos[jid].messages.length > 10) {
+        convos[jid].messages = convos[jid].messages.slice(-10);
+    }
+
+    convos[jid].lastUpdate = new Date().toISOString();
+    saveData(CONVERSATIONS_FILE, convos);
+}
+
+function clearConversation(jid) {
+    const convos = loadData(CONVERSATIONS_FILE);
+    if (convos[jid]) {
+        convos[jid].messages = [];
+        saveData(CONVERSATIONS_FILE, convos);
+    }
+}
+
+// Clientes
+function loadClients() { return loadData(DB_FILE); }
+function saveClients(clients) { saveData(DB_FILE, clients); }
+
+function getOrCreateClient(jid, name) {
     const clients = loadClients();
     const isNew = !clients[jid];
 
-    clients[jid] = {
-        name: name || 'Cliente',
-        firstContact: clients[jid]?.firstContact || new Date().toISOString(),
-        lastContact: new Date().toISOString(),
-        messageCount: (clients[jid]?.messageCount || 0) + 1,
-        reminderEnabled: true
-    };
+    if (isNew) {
+        clients[jid] = {
+            name: name,
+            firstContact: new Date().toISOString(),
+            visitCount: 0,
+            preferredServices: [],
+            notes: "",
+            reminderEnabled: true
+        };
+    }
+
+    clients[jid].name = name || clients[jid].name;
+    clients[jid].lastContact = new Date().toISOString();
+    clients[jid].messageCount = (clients[jid].messageCount || 0) + 1;
 
     saveClients(clients);
-    return isNew;
+    return { client: clients[jid], isNew };
 }
 
-function getClientStats() {
+function updateClientPreference(jid, service) {
     const clients = loadClients();
-    return {
-        total: Object.keys(clients).length,
-        clients: clients
-    };
+    if (clients[jid]) {
+        if (!clients[jid].preferredServices.includes(service)) {
+            clients[jid].preferredServices.push(service);
+        }
+        saveClients(clients);
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 🌐 SERVIDOR WEB PARA QR Y ADMIN
+// 🌐 SERVIDOR WEB
 // ═══════════════════════════════════════════════════════════════
 
 const app = express();
@@ -98,7 +152,9 @@ let isConnected = false;
 let sock = null;
 
 app.get('/', (req, res) => {
-    const stats = getClientStats();
+    const clients = loadClients();
+    const clientCount = Object.keys(clients).length;
+
     res.send(`
     <!DOCTYPE html>
     <html lang="es">
@@ -127,27 +183,16 @@ app.get('/', (req, res) => {
                 max-width: 500px;
             }
             .logo { font-size: 4rem; margin-bottom: 10px; }
-            h1 { 
-                font-size: 2.5rem; 
-                margin-bottom: 10px;
-                background: linear-gradient(90deg, #e94560, #ff6b6b);
-                -webkit-background-clip: text;
-                -webkit-text-fill-color: transparent;
-            }
+            h1 { font-size: 2.5rem; margin-bottom: 10px; background: linear-gradient(90deg, #e94560, #ff6b6b); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
             .subtitle { color: #ccc; margin-bottom: 30px; }
-            #qr-container {
-                background: white;
-                padding: 20px;
-                border-radius: 15px;
-                display: inline-block;
-                margin: 20px 0;
-            }
+            #qr-container { background: white; padding: 20px; border-radius: 15px; display: inline-block; margin: 20px 0; }
             #qr-container img { max-width: 300px; }
             .status { padding: 15px 30px; border-radius: 50px; font-weight: bold; margin-top: 20px; }
-            .status.waiting { background: #ffc107; color: #000; }
             .status.connected { background: #28a745; color: #fff; }
-            .stats { margin-top: 20px; background: rgba(255,255,255,0.1); padding: 15px; border-radius: 10px; }
-            .stats h3 { color: #e94560; margin-bottom: 10px; }
+            .status.waiting { background: #ffc107; color: #000; }
+            .stats { margin-top: 20px; background: rgba(255,255,255,0.1); padding: 15px; border-radius: 10px; text-align: left; }
+            .stats h3 { color: #e94560; margin-bottom: 10px; text-align: center; }
+            .stat-item { display: flex; justify-content: space-between; margin: 8px 0; }
             .refresh-btn { margin-top: 20px; padding: 10px 30px; background: #e94560; border: none; border-radius: 25px; color: white; font-size: 1rem; cursor: pointer; }
         </style>
     </head>
@@ -155,7 +200,7 @@ app.get('/', (req, res) => {
         <div class="container">
             <div class="logo">💈</div>
             <h1>Santo Barbero</h1>
-            <p class="subtitle">WhatsApp Business Bot</p>
+            <p class="subtitle">Bot Inteligente con IA</p>
             
             <div id="qr-container">
                 ${currentQR
@@ -173,68 +218,142 @@ app.get('/', (req, res) => {
             ${isConnected ? `
             <div class="stats">
                 <h3>📊 Estadísticas</h3>
-                <p>👥 Total clientes: <strong>${stats.total}</strong></p>
-                <p>🕐 Recordatorios: Cada ${config.reminderDays} días</p>
+                <div class="stat-item"><span>👥 Clientes:</span><strong>${clientCount}</strong></div>
+                <div class="stat-item"><span>🧠 IA:</span><strong>Gemini 1.5 Flash</strong></div>
+                <div class="stat-item"><span>📅 Recordatorios:</span><strong>Cada ${config.reminderDays} días</strong></div>
+                <div class="stat-item"><span>💬 Memoria:</span><strong>Últimos 10 mensajes</strong></div>
             </div>
             ` : ''}
             
             <button class="refresh-btn" onclick="location.reload()">🔄 Actualizar</button>
         </div>
-        <script>${!isConnected ? 'setTimeout(() => location.reload(), 5000);' : 'setTimeout(() => location.reload(), 30000);'}</script>
+        <script>${!isConnected ? 'setTimeout(() => location.reload(), 5000);' : 'setTimeout(() => location.reload(), 60000);'}</script>
     </body>
     </html>
     `);
 });
 
-// API para ver clientes
-app.get('/api/clientes', (req, res) => {
-    res.json(getClientStats());
+app.get('/api/clientes', (req, res) => res.json(loadClients()));
+app.get('/api/stats', (req, res) => {
+    const clients = loadClients();
+    res.json({
+        totalClients: Object.keys(clients).length,
+        connected: isConnected,
+        uptime: process.uptime()
+    });
 });
 
-// API para enviar recordatorio manual
-app.get('/api/recordatorio', async (req, res) => {
-    if (!sock || !isConnected) {
-        return res.json({ error: 'Bot no conectado' });
-    }
-    const count = await sendReminders();
-    res.json({ success: true, sent: count });
-});
-
-app.listen(PORT, () => {
-    console.log(`\n🌐 Panel admin: http://localhost:${PORT}`);
-});
+app.listen(PORT, () => console.log(`\n🌐 Panel: http://localhost:${PORT}`));
 
 // ═══════════════════════════════════════════════════════════════
-// 🧠 GOOGLE GEMINI AI
+// 🧠 IA AVANZADA CON GOOGLE GEMINI
 // ═══════════════════════════════════════════════════════════════
 
 const genAI = new GoogleGenerativeAI(config.geminiApiKey);
 const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
-const businessContext = `
-Eres el asistente virtual de "${config.businessName}", una barbería con estilo único.
+function getCurrentDayInfo() {
+    const days = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const now = new Date();
+    const dayName = days[now.getDay()];
+    const hour = now.getHours();
+    const schedule = config.schedule[dayName];
 
-SERVICIOS Y PRECIOS:
-${config.catalog.map(s => `- ${s.name}: ${s.description} - ${s.price}`).join('\n')}
+    let status = "cerrado";
+    if (schedule) {
+        const [openH] = schedule.open.split(':').map(Number);
+        const [closeH] = schedule.close.split(':').map(Number);
+        if (hour >= openH && hour < closeH) {
+            status = "abierto";
+        }
+    }
 
-HORARIOS:
-${config.schedule}
+    // Buscar promoción del día
+    const todayPromo = config.promos.find(p => p.day === dayName);
 
-TELÉFONO: ${config.phone}
+    return { dayName, hour, status, todayPromo, schedule };
+}
 
-REGLAS:
-1. Responde en español, amable y profesional
-2. Respuestas cortas (2-3 oraciones máximo)
-3. Usa emojis como 💈 ✂️ 
-4. Promociona agendar citas
-5. Sé entusiasta sobre los servicios
+function buildSystemPrompt(clientData, isNew) {
+    const dayInfo = getCurrentDayInfo();
+    const popularServices = config.catalog.filter(s => s.popular).map(s => s.name).join(', ');
+
+    return `
+Eres "Santito", el asistente virtual de ${config.businessName} 💈, una barbería premium en ${config.address}.
+
+🎯 TU PERSONALIDAD:
+- Eres amigable, entusiasta y profesional
+- Usas un tono casual pero respetuoso (puedes tutear)
+- Eres experto en cortes de cabello y barbería
+- Te emociona ayudar a los clientes a verse bien
+- Usas emojis moderadamente (💈 ✂️ 🔥 👊 😎)
+
+📋 INFORMACIÓN DEL NEGOCIO:
+- Nombre: ${config.businessName}
+- Slogan: "${config.slogan}"
+- Teléfono: ${config.phone}
+- Ubicación: ${config.address}
+
+📅 HORARIOS:
+- Lunes a Viernes: 10:00 AM - 8:00 PM
+- Sábados: 9:00 AM - 6:00 PM  
+- Domingos: Cerrado
+- AHORA MISMO: Es ${dayInfo.dayName} y estamos ${dayInfo.status}
+
+💈 SERVICIOS Y PRECIOS:
+${config.catalog.map(s => `- ${s.name}: $${s.price} MXN (${s.duration}) ${s.popular ? '⭐ POPULAR' : ''}`).join('\n')}
+
+🎁 PROMOCIONES ACTUALES:
+${config.promos.map(p => `- ${p.name}: ${p.description} (${p.discount} desc.)`).join('\n')}
+${dayInfo.todayPromo ? `\n🔥 HOY: ${dayInfo.todayPromo.name} - ${dayInfo.todayPromo.description}` : ''}
+
+👤 INFORMACIÓN DEL CLIENTE:
+- Nombre: ${clientData.name}
+- Es cliente: ${isNew ? 'NUEVO (primera vez que escribe)' : 'RECURRENTE'}
+- Veces que ha escrito: ${clientData.messageCount || 1}
+- Servicios preferidos: ${clientData.preferredServices?.length > 0 ? clientData.preferredServices.join(', ') : 'Aún no conocemos sus preferencias'}
+
+📌 REGLAS IMPORTANTES:
+1. Respuestas CORTAS (máximo 3-4 oraciones). No hagas listas largas a menos que te pidan específicamente.
+2. Si preguntan por precios, da el precio exacto del catálogo.
+3. Si es cliente NUEVO, dale la bienvenida especial y menciona el 10% de descuento en primera visita.
+4. Siempre intenta llevar la conversación hacia agendar una cita.
+5. Si mencionan un servicio específico, recuérdalo para futuras conversaciones.
+6. Si preguntan algo que no sabes, sugiere que llamen o visiten.
+7. NUNCA inventes información que no está en este contexto.
+8. Si es ${dayInfo.dayName === 'martes' ? 'MARTES - Promueve el Martes de Barba!' : 'miércoles o jueves - Buen momento para agendar fin de semana'}
+9. Responde en español mexicano natural (puedes usar expresiones como "chido", "órale", "va que va")
 `;
+}
 
-async function getAIResponse(message, name) {
+async function getIntelligentResponse(message, clientData, isNew, jid) {
     try {
-        const prompt = `${businessContext}\n\nCliente "${name}" dice: "${message}"\n\nResponde:`;
+        const history = getConversationHistory(jid);
+        const systemPrompt = buildSystemPrompt(clientData, isNew);
+
+        // Construir el historial para la IA
+        let conversationContext = "";
+        if (history.length > 0) {
+            conversationContext = "\n\n📜 HISTORIAL RECIENTE DE ESTA CONVERSACIÓN:\n";
+            history.slice(-6).forEach(msg => {
+                conversationContext += `${msg.role === 'user' ? 'Cliente' : 'Tú'}: ${msg.content}\n`;
+            });
+        }
+
+        const prompt = `${systemPrompt}${conversationContext}
+
+El cliente "${clientData.name}" dice ahora: "${message}"
+
+Responde de forma natural, breve y útil:`;
+
         const result = await model.generateContent(prompt);
-        return result.response.text();
+        const response = result.response.text();
+
+        // Guardar en historial
+        addToConversation(jid, 'user', message);
+        addToConversation(jid, 'assistant', response);
+
+        return response;
     } catch (error) {
         console.error('❌ Error Gemini:', error.message);
         return null;
@@ -242,67 +361,74 @@ async function getAIResponse(message, name) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 📝 MENSAJES
+// 📝 MENSAJES RÁPIDOS (para comandos específicos)
 // ═══════════════════════════════════════════════════════════════
 
-function getWelcomeMessage(name) {
-    return `¡Hola ${name}! 👋
+function getQuickMenu(name) {
+    return `¡Qué onda ${name}! 👊💈
 
-🎉 *¡Bienvenido a ${config.businessName}!* ✂️
+Soy *Santito*, tu asistente de *Santo Barbero*.
 
-Es un placer tenerte aquí. Somos una barbería con estilo único donde cada corte es una obra de arte.
+¿Qué te interesa?
+*1.* Ver servicios y precios ✂️
+*2.* Horarios 🕐
+*3.* Agendar cita 📅
+*4.* Promociones 🎁
+*5.* Ubicación 📍
 
-*1️⃣* Ver servicios y precios
-*2️⃣* Horarios de atención  
-*3️⃣* Agendar cita
-*0️⃣* Repetir menú
-
-💈 ¡Esperamos verte pronto!`;
+O simplemente pregúntame lo que necesites 😎`;
 }
 
-function getMenu(name) {
-    return `¡Hola ${name}! 👋
-
-*${config.businessName}* ✂️
-
-*1️⃣* Ver servicios y precios
-*2️⃣* Horarios de atención  
-*3️⃣* Agendar cita
-*0️⃣* Repetir menú
-
-¿En qué te ayudo? 💈`;
-}
-
-function getServices() {
-    let text = `✂️ *SERVICIOS Y PRECIOS*\n\n`;
-    config.catalog.forEach((s, i) => {
-        text += `*${i + 1}. ${s.name}*\n   ${s.description}\n   💰 ${s.price}\n\n`;
+function getServicesQuick() {
+    let text = `✂️ *SERVICIOS SANTO BARBERO*\n\n`;
+    config.catalog.forEach(s => {
+        text += `${s.popular ? '⭐' : '•'} *${s.name}*: $${s.price} MXN\n`;
     });
-    text += `━━━━━━━━━━━━━━━━━\n¿Te interesa alguno? Escribe *3* para agendar 📅`;
+    text += `\n💈 ¿Cuál te late? Escribe *3* para agendar`;
     return text;
 }
 
-function getSchedule() {
-    return `🕐 *HORARIOS*\n\n${config.schedule}\n\n📍 ¡Te esperamos en Santo Barbero!\n\nEscribe *3* para agendar tu cita 📅`;
+function getScheduleQuick() {
+    const dayInfo = getCurrentDayInfo();
+    return `🕐 *HORARIOS*
+
+📅 Lun-Vie: 10:00 AM - 8:00 PM
+📅 Sábados: 9:00 AM - 6:00 PM
+📅 Domingos: Cerrado
+
+${dayInfo.status === 'abierto' ? '🟢 *Ahorita estamos ABIERTOS*' : '🔴 *Ahorita estamos CERRADOS*'}
+
+¿Agendamos tu cita? Escribe *3* 💈`;
 }
 
-function getAppointment(name) {
-    return `📅 *AGENDAR CITA*\n\nHola ${name}, para tu cita envíanos:\n\n📝 Tu nombre\n📆 Día y hora preferida\n✂️ Servicio que deseas\n\n📞 O llama al: ${config.phone}\n\n¡Te esperamos! 💈`;
+function getPromosQuick() {
+    const dayInfo = getCurrentDayInfo();
+    let text = `🎁 *PROMOCIONES*\n\n`;
+    config.promos.forEach(p => {
+        text += `🔥 *${p.name}*\n   ${p.description}\n   Descuento: ${p.discount}\n\n`;
+    });
+    if (dayInfo.todayPromo) {
+        text += `⚡ *HOY APLICA:* ${dayInfo.todayPromo.name}!`;
+    }
+    return text;
 }
 
-function getReminderMessage(name) {
-    const messages = [
-        `¡Hola ${name}! 👋💈\n\n¿Ya te toca un corte? En *Santo Barbero* te esperamos con los mejores estilos.\n\n✂️ Escribe *menu* para ver nuestros servicios\n📅 Escribe *3* para agendar cita\n\n¡Te esperamos! 🔥`,
+function getAppointmentQuick(name) {
+    return `📅 *AGENDAR CITA*
 
-        `¡Hey ${name}! 💈\n\n¿Cómo va ese estilo? En *Santo Barbero* mantenemos tu look siempre on point.\n\n🗓️ ¿Agendamos tu próxima cita?\nEscribe *3* para reservar\n\n¡Nos vemos pronto! ✂️`,
+¡Órale ${name}! Para apartarte escríbeme:
 
-        `¡Qué onda ${name}! 👊💈\n\nHace tiempo que no te vemos por *Santo Barbero*. ¿Todo bien?\n\n✨ Tenemos promociones especiales\n📅 Escribe *3* para agendar\n\n¡Te esperamos, crack! 🔥`
-    ];
-    return messages[Math.floor(Math.random() * messages.length)];
+📝 Tu nombre completo
+📆 Día y hora que prefieras
+✂️ Qué servicio quieres
+
+Ejemplo: "Quiero un Corte + Barba el sábado a las 3pm"
+
+O si prefieres, llama directo: ${config.phone} 📞`;
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 📅 SISTEMA DE RECORDATORIOS
+// 📅 RECORDATORIOS
 // ═══════════════════════════════════════════════════════════════
 
 async function sendReminders() {
@@ -310,49 +436,46 @@ async function sendReminders() {
 
     const clients = loadClients();
     const now = new Date();
-    let sentCount = 0;
+    let count = 0;
 
     for (const [jid, client] of Object.entries(clients)) {
         if (!client.reminderEnabled) continue;
 
         const lastContact = new Date(client.lastContact);
-        const daysSince = Math.floor((now - lastContact) / (1000 * 60 * 60 * 24));
+        const days = Math.floor((now - lastContact) / (1000 * 60 * 60 * 24));
 
-        if (daysSince >= config.reminderDays) {
+        if (days >= config.reminderDays) {
             try {
-                const message = getReminderMessage(client.name);
-                await sock.sendMessage(jid, { text: message });
-                console.log(`📤 Recordatorio enviado a ${client.name}`);
+                const messages = [
+                    `¡Hey ${client.name}! 👋💈 ¿Ya te toca refrescar ese estilo? En Santo Barbero te esperamos. ¡Escribe "menu" para ver opciones!`,
+                    `¡Qué onda ${client.name}! 😎 Hace rato que no te vemos por acá. ¿Agendamos un corte? 💈`,
+                    `¡Ey ${client.name}! ✂️ Tu pelo ya debe estar pidiendo un corte. ¡Ven a Santo Barbero! Escribe "3" para agendar.`
+                ];
+                const msg = messages[Math.floor(Math.random() * messages.length)];
 
-                // Actualizar última fecha de contacto para no spamear
+                await sock.sendMessage(jid, { text: msg });
                 clients[jid].lastContact = now.toISOString();
-                sentCount++;
-
-                // Esperar 2 segundos entre mensajes para no ser bloqueado
-                await new Promise(resolve => setTimeout(resolve, 2000));
-            } catch (error) {
-                console.error(`❌ Error enviando a ${jid}:`, error.message);
+                count++;
+                await new Promise(r => setTimeout(r, 2000));
+            } catch (e) {
+                console.error(`❌ Error recordatorio ${jid}:`, e.message);
             }
         }
     }
 
     saveClients(clients);
-    return sentCount;
+    return count;
 }
 
-// Programar recordatorios automáticos
 function scheduleReminders() {
-    // Verificar cada hora si es hora de enviar recordatorios
     setInterval(async () => {
-        const now = new Date();
-        if (now.getHours() === config.reminderHour) {
-            console.log('🔔 Ejecutando recordatorios programados...');
+        const hour = new Date().getHours();
+        if (hour === config.reminderHour) {
+            console.log('🔔 Enviando recordatorios...');
             const count = await sendReminders();
             console.log(`📤 ${count} recordatorios enviados`);
         }
-    }, 60 * 60 * 1000); // Cada hora
-
-    console.log(`⏰ Recordatorios programados para las ${config.reminderHour}:00 hrs`);
+    }, 60 * 60 * 1000);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -381,94 +504,95 @@ async function startBot() {
 
         if (connection === 'close') {
             const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            console.log('❌ Conexión cerrada. Reconectando:', shouldReconnect);
-            if (shouldReconnect) {
-                setTimeout(() => startBot(), 5000);
-            }
+            console.log('❌ Desconectado. Reconectando:', shouldReconnect);
+            if (shouldReconnect) setTimeout(() => startBot(), 5000);
         } else if (connection === 'open') {
             isConnected = true;
             currentQR = null;
-            console.log('\n╔════════════════════════════════════════╗');
-            console.log('║  ✅ SANTO BARBERO BOT CONECTADO 💈     ║');
-            console.log('╚════════════════════════════════════════╝\n');
-
-            // Iniciar sistema de recordatorios
+            console.log('\n╔════════════════════════════════════════════╗');
+            console.log('║  ✅ SANTO BARBERO BOT INTELIGENTE 💈🧠      ║');
+            console.log('╚════════════════════════════════════════════╝\n');
             scheduleReminders();
         }
     });
 
     sock.ev.on('messages.upsert', async ({ messages }) => {
         const msg = messages[0];
-
         if (!msg.message || msg.key.fromMe) return;
 
-        const from = msg.key.remoteJid;
+        const jid = msg.key.remoteJid;
         const text = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
-        const name = msg.pushName || 'Cliente';
+        const name = msg.pushName || 'Amigo';
+
+        if (!text.trim()) return;
 
         console.log(`📨 [${new Date().toLocaleTimeString()}] ${name}: ${text}`);
 
-        // Registrar cliente y verificar si es nuevo
-        const isNewClient = registerClient(from, name);
+        const { client, isNew } = getOrCreateClient(jid, name);
+        const lower = text.toLowerCase().trim();
 
-        const lowerText = text.toLowerCase().trim();
         let response = '';
 
-        // Si es cliente nuevo, enviar bienvenida especial
-        if (isNewClient) {
-            response = getWelcomeMessage(name);
-            await sock.sendMessage(from, { text: response });
-            console.log(`🆕 Nuevo cliente registrado: ${name}`);
-
-            // Nota: Aquí podrías enviar la imagen del local
-            // await sock.sendMessage(from, { image: { url: config.localImage }, caption: '📍 Así es nuestro local' });
-            return;
+        // Comandos rápidos (números del menú)
+        if (lower === '1' || lower === 'servicios' || lower === 'precios') {
+            response = getServicesQuick();
         }
-
-        // Comandos del menú
-        if (['hola', 'menu', 'menú', 'inicio', 'hi', 'hello', 'buenas'].some(cmd => lowerText.includes(cmd))) {
-            response = getMenu(name);
+        else if (lower === '2' || lower === 'horarios' || lower === 'horario') {
+            response = getScheduleQuick();
         }
-        else if (lowerText === '1' || lowerText.includes('servicio') || lowerText.includes('precio') || lowerText.includes('corte')) {
-            response = getServices();
+        else if (lower === '3' || lower === 'cita' || lower === 'agendar' || lower === 'reservar') {
+            response = getAppointmentQuick(name);
         }
-        else if (lowerText === '2' || lowerText.includes('horario') || lowerText.includes('hora')) {
-            response = getSchedule();
+        else if (lower === '4' || lower === 'promociones' || lower === 'promos' || lower === 'ofertas') {
+            response = getPromosQuick();
         }
-        else if (lowerText === '3' || lowerText.includes('cita') || lowerText.includes('agendar') || lowerText.includes('reservar')) {
-            response = getAppointment(name);
+        else if (lower === '5' || lower === 'ubicacion' || lower === 'direccion' || lower === 'donde') {
+            response = `📍 *UBICACIÓN*\n\n${config.businessName}\n${config.address}\n\n📞 ${config.phone}\n\n¡Te esperamos! 💈`;
         }
-        else if (lowerText === '0') {
-            response = getMenu(name);
+        else if (lower === 'menu' || lower === 'menú' || lower === 'inicio' || lower === '0') {
+            response = getQuickMenu(name);
         }
-        else if (lowerText.includes('gracias')) {
-            response = `¡De nada, ${name}! 😊💈 ¡Te esperamos en Santo Barbero!`;
+        else if (lower === 'hola' || lower === 'buenas' || lower === 'hey' || lower === 'ola') {
+            // Saludo simple -> usar IA para responder naturalmente
+            response = await getIntelligentResponse(text, client, isNew, jid);
         }
-        else if (lowerText.includes('adios') || lowerText.includes('bye') || lowerText.includes('chao')) {
-            response = `¡Hasta pronto, ${name}! 👋💈 ¡Fue un placer!`;
-        }
-        else if (lowerText === 'no recordar' || lowerText === 'no recordatorios') {
+        else if (lower === 'no recordar' || lower === 'no recordatorios') {
             const clients = loadClients();
-            if (clients[from]) {
-                clients[from].reminderEnabled = false;
+            if (clients[jid]) {
+                clients[jid].reminderEnabled = false;
                 saveClients(clients);
-                response = `✅ Listo ${name}, no te enviaremos más recordatorios. Si cambias de opinión, escribe "recordar".`;
             }
+            response = `✅ Listo ${name}, desactivé los recordatorios. Si cambias de opinión, escribe "recordar" 👊`;
         }
-        else if (lowerText === 'recordar' || lowerText === 'recordatorios') {
+        else if (lower === 'recordar' || lower === 'recordatorios si') {
             const clients = loadClients();
-            if (clients[from]) {
-                clients[from].reminderEnabled = true;
+            if (clients[jid]) {
+                clients[jid].reminderEnabled = true;
                 saveClients(clients);
-                response = `✅ Perfecto ${name}, te enviaremos recordatorios cada ${config.reminderDays} días 💈`;
             }
+            response = `✅ ¡Perfecto ${name}! Te avisaré cada ${config.reminderDays} días 💈`;
+        }
+        else if (lower === 'limpiar' || lower === 'reiniciar' || lower === 'nueva conversacion') {
+            clearConversation(jid);
+            response = `🔄 ¡Listo! Conversación reiniciada. ¿En qué te ayudo? 💈`;
         }
         else {
-            const aiResponse = await getAIResponse(text, name);
-            response = aiResponse || `Hola ${name} 👋\n\nEscribe *menu* para ver las opciones 💈`;
+            // Todo lo demás -> IA inteligente con contexto
+            response = await getIntelligentResponse(text, client, isNew, jid);
+
+            if (!response) {
+                response = `¡Ey ${name}! 😅 No entendí bien. Escribe *menu* para ver las opciones o pregúntame de nuevo 💈`;
+            }
         }
 
-        await sock.sendMessage(from, { text: response });
+        // Detectar si mencionó algún servicio para guardar preferencia
+        config.catalog.forEach(service => {
+            if (lower.includes(service.name.toLowerCase())) {
+                updateClientPreference(jid, service.name);
+            }
+        });
+
+        await sock.sendMessage(jid, { text: response });
         console.log(`📤 Respuesta enviada a ${name}`);
     });
 }
@@ -477,9 +601,9 @@ async function startBot() {
 // 🚀 INICIAR
 // ═══════════════════════════════════════════════════════════════
 
-console.log('╔════════════════════════════════════════╗');
-console.log('║  💈 SANTO BARBERO - WHATSAPP BOT       ║');
-console.log('║  Con recordatorios y base de datos    ║');
-console.log('╚════════════════════════════════════════╝');
+console.log('╔════════════════════════════════════════════╗');
+console.log('║  💈 SANTO BARBERO - BOT INTELIGENTE 🧠     ║');
+console.log('║  Con memoria, IA avanzada y personalidad  ║');
+console.log('╚════════════════════════════════════════════╝');
 
 startBot();
