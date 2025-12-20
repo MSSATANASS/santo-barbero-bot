@@ -22,13 +22,11 @@ const config = {
     geminiApiKey: "AIzaSyCCnVi0ZW4oe_9_RVDUtXwe39Tcsrm1Txk",
 
     catalog: [
-        { id: 1, name: "Corte Clásico", description: "Corte tradicional con tijera y máquina, incluye lavado", price: 150, duration: "30 min", popular: true },
-        { id: 2, name: "Corte con Diseño", description: "Corte personalizado con diseños y líneas artísticas", price: 180, duration: "45 min", popular: false },
-        { id: 3, name: "Arreglo de Barba", description: "Perfilado profesional y arreglo con navaja caliente", price: 100, duration: "20 min", popular: true },
-        { id: 4, name: "Corte + Barba", description: "Combo completo: corte de cabello + arreglo de barba", price: 220, duration: "50 min", popular: true },
-        { id: 5, name: "Tratamiento Capilar", description: "Hidratación profunda, masaje relajante y productos premium", price: 200, duration: "40 min", popular: false },
-        { id: 6, name: "Corte Infantil", description: "Para niños menores de 12 años, con mucha paciencia", price: 120, duration: "25 min", popular: false },
-        { id: 7, name: "Experiencia VIP", description: "Corte + Barba + Tratamiento + Bebida + Toalla caliente", price: 350, duration: "1 hora", popular: true }
+        { id: 1, name: "Corte Clásico", description: "Corte para niño o adulto con tijera y máquina", price: 150, duration: "30 min", popular: true },
+        { id: 2, name: "Afeitado de Barba", description: "Afeitado completo con navaja y productos premium", price: 70, duration: "15 min", popular: false },
+        { id: 3, name: "Arreglo de Barba", description: "Delineado y perfilado profesional de barba", price: 120, duration: "20 min", popular: true },
+        { id: 4, name: "Corte + Barba", description: "Combo: corte de cabello + arreglo de barba", price: 250, duration: "45 min", popular: true },
+        { id: 5, name: "Experiencia VIP", description: "Corte + Barba + Tratamiento + Bebida + Toalla caliente", price: 550, duration: "1 hora", popular: true }
     ],
 
     schedule: {
