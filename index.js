@@ -9,6 +9,10 @@ const QRCode = require('qrcode');
 const express = require('express');
 const pino = require('pino');
 const fs = require('fs');
+const path = require('path');
+
+// Ruta de la imagen del local
+const LOCAL_IMAGE_PATH = path.join(__dirname, 'images', 'local.jpg');
 
 // ═══════════════════════════════════════════════════════════════
 // ⚙️ CONFIGURACIÓN
@@ -45,8 +49,8 @@ const config = {
         { name: "Primera Visita", description: "10% de descuento en tu primer corte", discount: "10%", forNewClients: true }
     ],
 
-    reminderDays: 3,
-    reminderHour: 11,
+    reminderDays: 7,  // Recordatorios cada 7 días (sutiles)
+    reminderHour: 11,  // 11 AM
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -444,17 +448,20 @@ async function sendReminders() {
 
         if (days >= config.reminderDays) {
             try {
+                // Mensajes sutiles y amigables (no spam)
                 const messages = [
-                    `¡Hey ${client.name}! 👋💈 ¿Ya te toca refrescar ese estilo? En Santo Barbero te esperamos. ¡Escribe "menu" para ver opciones!`,
-                    `¡Qué onda ${client.name}! 😎 Hace rato que no te vemos por acá. ¿Agendamos un corte? 💈`,
-                    `¡Ey ${client.name}! ✂️ Tu pelo ya debe estar pidiendo un corte. ¡Ven a Santo Barbero! Escribe "3" para agendar.`
+                    `Hola ${client.name} 👋 Espero que estés bien. Si necesitas un corte, aquí andamos para cuando gustes. ¡Buen día! 💈`,
+                    `¡Hola ${client.name}! Solo pasaba a saludar. Cuando quieras refrescar tu estilo, ya sabes dónde estamos 😊✂️`,
+                    `Hey ${client.name}, ¿cómo va todo? Aquí en Santo Barbero siempre listos para atenderte. ¡Que tengas excelente semana! 💈`
                 ];
                 const msg = messages[Math.floor(Math.random() * messages.length)];
 
                 await sock.sendMessage(jid, { text: msg });
                 clients[jid].lastContact = now.toISOString();
+                clients[jid].lastReminder = now.toISOString();
                 count++;
-                await new Promise(r => setTimeout(r, 2000));
+                // Esperar 5 segundos entre mensajes para evitar parecer spam
+                await new Promise(r => setTimeout(r, 5000));
             } catch (e) {
                 console.error(`❌ Error recordatorio ${jid}:`, e.message);
             }
@@ -544,8 +551,21 @@ async function startBot() {
         else if (lower === '4' || lower === 'promociones' || lower === 'promos' || lower === 'ofertas') {
             response = getPromosQuick();
         }
-        else if (lower === '5' || lower === 'ubicacion' || lower === 'direccion' || lower === 'donde') {
+        else if (lower === '5' || lower === 'ubicacion' || lower === 'direccion' || lower === 'donde' || lower === 'foto' || lower === 'local') {
+            // Enviar foto del local + ubicación
             response = `📍 *UBICACIÓN*\n\n${config.businessName}\n${config.address}\n\n📞 ${config.phone}\n\n¡Te esperamos! 💈`;
+
+            // Enviar imagen del local si existe
+            if (fs.existsSync(LOCAL_IMAGE_PATH)) {
+                try {
+                    await sock.sendMessage(jid, {
+                        image: fs.readFileSync(LOCAL_IMAGE_PATH),
+                        caption: '📍 Así es nuestro local. ¡Te esperamos! 💈'
+                    });
+                } catch (imgErr) {
+                    console.error('Error enviando imagen:', imgErr.message);
+                }
+            }
         }
         else if (lower === 'menu' || lower === 'menú' || lower === 'inicio' || lower === '0') {
             response = getQuickMenu(name);
